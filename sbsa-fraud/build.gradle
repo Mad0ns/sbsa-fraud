@@ -3,6 +3,7 @@ plugins {
 	id 'org.springframework.boot' version '4.1.2'
 	id 'io.spring.dependency-management' version '1.1.7'
 	id 'maven-publish'
+	id 'jacoco'
 }
 
 group = 'za.co.sbsa'
@@ -12,6 +13,23 @@ java {
 	toolchain {
 		languageVersion = JavaLanguageVersion.of(21)
 	}
+	
+	// ---- WM04: black-box API tests -------------------------------------------
+// src/apiTest holds REST Assured tests that call the RUNNING application over HTTP.
+// They are kept out of `test` and `build`, because they need the app started first:
+//   .\gradlew bootRun                                   (terminal 1)
+//   .\gradlew apiTest                                   (terminal 2)
+//   .\gradlew apiTest -PbaseUrl=http://localhost:9090   (another address)
+sourceSets {
+	apiTest {
+		java.srcDir 'src/apiTest/java'
+	}
+}
+
+configurations {
+	apiTestImplementation.extendsFrom testImplementation
+	apiTestRuntimeOnly.extendsFrom testRuntimeOnly
+}
 }
 
 //repositories {
@@ -34,11 +52,52 @@ dependencies {
 	annotationProcessor 'org.projectlombok:lombok'
 	testCompileOnly 'org.projectlombok:lombok'
 	testAnnotationProcessor 'org.projectlombok:lombok'
+	apiTestImplementation 'io.rest-assured:rest-assured:6.0.0'
+
 }
 
 tasks.named('test') {
 	useJUnitPlatform()
 }
+
+// ---- WM04: API test task ------------------------------------------------------
+tasks.register('apiTest', Test) {
+	description = 'Runs the REST Assured API tests against a running application.'
+	group = 'verification'
+	testClassesDirs = sourceSets.apiTest.output.classesDirs
+	classpath = sourceSets.apiTest.runtimeClasspath
+	useJUnitPlatform()
+	systemProperty 'baseUrl', project.findProperty('baseUrl') ?: 'http://localhost:8080'
+	outputs.upToDateWhen { false }      // always run: the app's state changes between runs
+	reports.html.outputLocation = layout.buildDirectory.dir('reports/apiTest')
+}
+
+// ---- WM04: code coverage (NFR-06: fraud engine coverage 80% or higher) ---------
+tasks.named('test') {
+	finalizedBy tasks.named('jacocoTestReport')
+}
+
+tasks.named('jacocoTestReport') {
+	dependsOn tasks.named('test')
+	reports {
+		html.required = true
+		xml.required = true
+	}
+}
+
+tasks.named('jacocoTestCoverageVerification') {
+	violationRules {
+		rule {
+			element = 'PACKAGE'
+			includes = ['za.co.sbsa.sbsa_fraud.fraud']
+			limit {
+				counter = 'LINE'
+				minimum = 0.80
+			}
+		}
+	}
+}
+
 
 publishing {
 	publications {
