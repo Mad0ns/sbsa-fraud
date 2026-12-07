@@ -37,7 +37,7 @@ public class TransactionController {
      * @return 201 Created, with a Location header for the new transaction
      */
     @PostMapping
-    @Operation(summary="Look up a transaction", description="Validates and fraud-screens the transaction, then returns 201 with the decision.")
+    @Operation(summary="Submit a transaction", description="Validates and fraud-screens the transaction, then returns 201 with the decision.")
     public ResponseEntity<TransactionResponse> submit(@Valid @RequestBody TransactionRequest request) {
         TransactionResponse response = transactionService.submit(request);
         return ResponseEntity
