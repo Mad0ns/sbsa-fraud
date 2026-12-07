@@ -7,18 +7,20 @@
 // all at the same moment and with the same timestamp. Processed one after another, the
 // 1st to 4th are approved and the 5th to 20th are flagged: exactly 16 Flagged.
 // If requests that run in parallel cannot see each other, fewer are flagged and the
-// rule can be beaten by sending in parallel. On release 1.1.0 this is defect D-05.
+// rule can be beaten by sending in parallel (defect D-05).
 //
 // TC-C02: 10 virtual users send the SAME reference at the same moment. Exactly one
 // must be created (201); the other nine must be refused with 409, and none may fail with 500.
+//
+// Version 2 (test script fix T-01): k6 runs a script's top-level code once PER virtual
+// user, so in version 1 every VU picked its own random time slot and run ID. The burst
+// was then spread over 20 different dates and the "duplicate" references differed.
+// The shared values are now created once in setup() and handed to every VU.
 import { check } from 'k6';
 import { Counter } from 'k6/metrics';
 import { postTransaction, randomPastSlot, runId, transaction } from './common.js';
 
-const RUN = runId();
-const SLOT = randomPastSlot();
 const ACCOUNT = __ENV.ACCOUNT || '4155176955';
-const SAME_REF = `D${RUN}-SAME`;
 
 const flagged = new Counter('velocity_flagged');
 const approved = new Counter('velocity_approved');
@@ -51,9 +53,17 @@ export const options = {
   },
 };
 
-export function velocityBurst() {
-  const ref = `V${RUN}-${String(__VU).padStart(3, '0')}`;
-  const res = postTransaction(transaction(ref, ACCOUNT, SLOT, __VU, 50), { test: 'TC-C01' });
+// Runs ONCE before any virtual user starts; its return value is shared with all of them.
+export function setup() {
+  const run = runId();
+  const slot = randomPastSlot().toISOString();
+  console.log(`run ${run}: velocity burst on account ${ACCOUNT} at ${slot}; duplicate reference D${run}-SAME`);
+  return { run, slot, sameRef: `D${run}-SAME` };
+}
+
+export function velocityBurst(data) {
+  const ref = `V${data.run}-${String(__VU).padStart(3, '0')}`;
+  const res = postTransaction(transaction(ref, ACCOUNT, new Date(data.slot), __VU, 50), { test: 'TC-C01' });
   if (res.status >= 500) serverErrors.add(1);
   check(res, { 'TC-C01 accepted (201)': (r) => r.status === 201 });
   if (res.status === 201) {
@@ -62,9 +72,9 @@ export function velocityBurst() {
   }
 }
 
-export function duplicateBurst() {
-  const when = new Date(SLOT.getTime() + 3600 * 1000);
-  const res = postTransaction(transaction(SAME_REF, '4171662963', when, __VU), { test: 'TC-C02' });
+export function duplicateBurst(data) {
+  const when = new Date(new Date(data.slot).getTime() + 3600 * 1000);
+  const res = postTransaction(transaction(data.sameRef, '4171662963', when, __VU), { test: 'TC-C02' });
   if (res.status >= 500) serverErrors.add(1);
   if (res.status === 201) dupCreated.add(1);
   if (res.status === 409) dupRefused.add(1);
