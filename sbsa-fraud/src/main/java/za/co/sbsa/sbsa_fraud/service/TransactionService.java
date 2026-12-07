@@ -4,6 +4,7 @@ import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import za.co.sbsa.sbsa_fraud.domain.FraudRule;
 import za.co.sbsa.sbsa_fraud.domain.Transaction;
@@ -44,7 +45,11 @@ public class TransactionService {
      * @return the decision, rules fired and processing time
      * @throws DuplicateTransactionException if the reference was already processed (FR-03)
      */
-    @Transactional
+    // READ_COMMITTED (fix for defect D-05): MySQL's default, REPEATABLE_READ, keeps the
+    // snapshot taken at the first read, so after waiting for the account lock the velocity
+    // count would still miss transactions committed in the meantime. With READ_COMMITTED
+    // every query sees everything committed before it ran.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public TransactionResponse submit(TransactionRequest request) {
         long start = System.nanoTime();
 
