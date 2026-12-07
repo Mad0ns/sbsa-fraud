@@ -7,7 +7,7 @@ plugins {
 }
 
 group = 'za.co.sbsa'
-version = '1.2.0-snapshot'
+version = '1.2.0'
 
 java {
 	toolchain {
