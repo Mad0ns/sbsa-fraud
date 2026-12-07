@@ -2,6 +2,7 @@ package za.co.sbsa.sbsa_fraud.web;
 
 import jakarta.validation.Valid;
 import java.net.URI;
+import org.springframework.web.util.UriComponentsBuilder;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -40,7 +41,10 @@ public class TransactionController {
     public ResponseEntity<TransactionResponse> submit(@Valid @RequestBody TransactionRequest request) {
         TransactionResponse response = transactionService.submit(request);
         return ResponseEntity
-                .created(URI.create("/api/transactions/" + response.transactionRef()))
+                .created(UriComponentsBuilder.fromPath("/api/transactions/{ref}")
+                        .buildAndExpand(response.transactionRef())
+                        .encode()
+                        .toUri())
                 .body(response);
     }
 
