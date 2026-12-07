@@ -1,13 +1,21 @@
 package za.co.sbsa.sbsa_fraud.web;
 
+import java.util.Comparator;
+import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 import za.co.sbsa.sbsa_fraud.service.exception.DuplicateTransactionException;
 import za.co.sbsa.sbsa_fraud.service.exception.InvalidTransactionException;
 import za.co.sbsa.sbsa_fraud.service.exception.TransactionNotFoundException;
@@ -21,14 +29,22 @@ import za.co.sbsa.sbsa_fraud.web.dto.ErrorResponse;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
-    /** A field failed its annotation check on {@code TransactionRequest}: 400. */
+    /**
+     * One or more fields failed their annotation checks on {@code TransactionRequest}: 400.
+     * <p>
+     * Fix for defect D-07: every invalid field is reported, sorted by field name and
+     * separated by "; ", so the caller can fix them all in one go.
+     */
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ErrorResponse> handleValidation(MethodArgumentNotValidException ex) {
         String message = ex.getBindingResult().getFieldErrors().stream()
+                .sorted(Comparator.comparing(FieldError::getField)
+                        .thenComparing(FieldError::getDefaultMessage,
+                                Comparator.nullsFirst(Comparator.<String>naturalOrder())))
                 .map(error -> error.getField() + " " + error.getDefaultMessage())
-                .findFirst()
-                .orElse("Request is invalid");
-        return error(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", message);
+                .collect(Collectors.joining("; "));
+        return error(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
+                message.isEmpty() ? "Request is invalid" : message);
     }
 
     /** The body was not valid JSON, or a value had the wrong type: 400. */
@@ -64,6 +80,38 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleIntegrity(DataIntegrityViolationException ex) {
         log.warn("Data integrity violation: {}", ex.getMostSpecificCause().getMessage());
         return error(HttpStatus.CONFLICT, "CONFLICT", "The request conflicts with existing data");
+    }
+
+    // ---- Fix for defect D-06 ---------------------------------------------------------
+    // Spring signals these client mistakes with exceptions. Before release 1.2.0 they fell
+    // through to handleUnexpected below and came back as 500 INTERNAL_ERROR, which told the
+    // caller the server was broken when the request was wrong, and filled the log with
+    // stack traces. Each now gets its proper status.
+
+    /** Wrong HTTP method, e.g. PUT or DELETE on a transaction: 405, with an Allow header. */
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ErrorResponse> handleMethodNotAllowed(HttpRequestMethodNotSupportedException ex) {
+        Set<HttpMethod> allowed = ex.getSupportedHttpMethods();
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED);
+        if (allowed != null && !allowed.isEmpty()) {
+            builder.allow(allowed.toArray(HttpMethod[]::new));
+        }
+        return builder.body(new ErrorResponse("METHOD_NOT_ALLOWED",
+                "HTTP method " + ex.getMethod() + " is not supported at this address"));
+    }
+
+    /** Body sent with a content type other than JSON: 415. */
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ErrorResponse> handleUnsupportedMediaType(HttpMediaTypeNotSupportedException ex) {
+        String sent = ex.getContentType() == null ? "none" : ex.getContentType().toString();
+        return error(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE",
+                "Content type '" + sent + "' is not supported; send application/json");
+    }
+
+    /** No endpoint at this address: 404. */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ErrorResponse> handleNoEndpoint(NoResourceFoundException ex) {
+        return error(HttpStatus.NOT_FOUND, "NOT_FOUND", "There is no endpoint at this address");
     }
 
     /** Anything unexpected: logged in full here, but the caller sees no internals: 500. */

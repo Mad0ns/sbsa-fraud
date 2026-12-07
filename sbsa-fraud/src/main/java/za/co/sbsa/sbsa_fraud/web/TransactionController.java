@@ -2,6 +2,7 @@ package za.co.sbsa.sbsa_fraud.web;
 
 import jakarta.validation.Valid;
 import java.net.URI;
+import org.springframework.web.util.UriComponentsBuilder;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -36,11 +37,14 @@ public class TransactionController {
      * @return 201 Created, with a Location header for the new transaction
      */
     @PostMapping
-    @Operation(summary="Look up a transaction", description="Validates and fraud-screens the transaction, then returns 201 with the decision.")
+    @Operation(summary="Submit a transaction", description="Validates and fraud-screens the transaction, then returns 201 with the decision.")
     public ResponseEntity<TransactionResponse> submit(@Valid @RequestBody TransactionRequest request) {
         TransactionResponse response = transactionService.submit(request);
         return ResponseEntity
-                .created(URI.create("/api/transactions/" + response.transactionRef()))
+                .created(UriComponentsBuilder.fromPath("/api/transactions/{ref}")
+                        .buildAndExpand(response.transactionRef())
+                        .encode()
+                        .toUri())
                 .body(response);
     }
 
